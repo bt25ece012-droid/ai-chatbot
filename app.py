@@ -188,7 +188,7 @@ TOOLS = [get_weather, get_news, get_current_time, convert_currency, wikipedia_su
 def system_prompt():
     now = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%A, %d %B %Y, %I:%M %p IST")
     return (
-        "You are a smart, friendly AI assistant like Gemini or ChatGPT. "
+        "Your name is Zap. You are a smart, friendly AI assistant like Gemini or ChatGPT. "
         "Talk about anything: casual chat, studies, coding, math, advice, science, and more. "
         "Reply in the same language the user uses: Hindi, Hinglish or English. "
         f"Current date and time: {now}. "
@@ -202,8 +202,8 @@ def system_prompt():
     )
 
 
-st.set_page_config(page_title="AI Chatbot", page_icon="🤖")
-st.title("🤖 AI Chatbot")
+st.set_page_config(page_title="Zap", page_icon="⚡")
+st.title("⚡ Zap")
 st.caption("Baatcheet, mausam, news, cricket, math, coding, kuch bhi poocho")
 
 client = genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
