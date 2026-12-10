@@ -1,5 +1,7 @@
 import ast
 import operator
+import random
+import urllib.parse
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -10,7 +12,7 @@ from google import genai
 from google.genai import types
 
 MODEL = "gemini-3.5-flash-lite"
-HEADERS = {"User-Agent": "ai-chatbot-streamlit/1.0"}
+HEADERS = {"User-Agent": "zap-chatbot-streamlit/1.0"}
 
 WEATHER_CODES = {
     0: "Clear sky", 1: "Mainly clear", 2: "Partly cloudy", 3: "Overcast",
@@ -21,7 +23,17 @@ WEATHER_CODES = {
     99: "Thunderstorm with hail",
 }
 
+STYLES = {
+    "Auto": "",
+    "Realistic photo": "ultra realistic photograph, natural lighting, high detail",
+    "Digital art": "digital art, vibrant colors, detailed illustration",
+    "Anime": "anime style, clean lines, vivid colors",
+    "3D render": "3D render, soft lighting, high quality",
+    "Painting": "oil painting, rich textures, artistic",
+}
 
+
+# ---------- CHAT TOOLS ----------
 def get_weather(city: str) -> dict:
     """Get live current weather and a 3-day forecast for a city.
 
@@ -185,6 +197,42 @@ def calculate(expression: str) -> dict:
 TOOLS = [get_weather, get_news, get_current_time, convert_currency, wikipedia_summary, calculate]
 
 
+# ---------- IMAGE GENERATION ----------
+def improve_prompt(client, text, style):
+    """Turn the user's idea (Hindi/Hinglish/English) into a detailed English image prompt."""
+    try:
+        r = client.models.generate_content(
+            model=MODEL,
+            contents=(
+                "Rewrite this image idea as one detailed English prompt for an AI image "
+                "generator. Output only the prompt, nothing else.\n"
+                f"Idea: {text}\nStyle: {style or 'any suitable style'}"
+            ),
+        )
+        out = (r.text or "").strip()
+        return out if out else text
+    except Exception:
+        return f"{text}, {style}" if style else text
+
+
+def generate_image(prompt, width=1024, height=1024):
+    url = "https://image.pollinations.ai/prompt/" + urllib.parse.quote(prompt)
+    r = requests.get(
+        url,
+        params={
+            "width": width,
+            "height": height,
+            "nologo": "true",
+            "seed": random.randint(1, 10_000_000),
+        },
+        headers=HEADERS,
+        timeout=120,
+    )
+    if r.status_code != 200 or not r.headers.get("content-type", "").startswith("image"):
+        raise RuntimeError(f"Image service ne image nahi di (status {r.status_code}).")
+    return r.content
+
+
 def system_prompt():
     now = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%A, %d %B %Y, %I:%M %p IST")
     return (
@@ -197,21 +245,38 @@ def system_prompt():
         "and sports updates, get_current_time for time in any country, convert_currency "
         "for exchange rates, wikipedia_summary for facts, calculate for arithmetic. "
         "For cricket and sports, tell the user the data comes from the latest news headlines "
-        "and may not be ball-by-ball. Solve math problems step by step and write formulas "
-        "in LaTeX with $...$. Use clear formatting."
+        "and may not be ball-by-ball. "
+        "You can also create images: tell users to turn on 'Image mode' in the sidebar and "
+        "describe the image they want. "
+        "Solve math problems step by step and write formulas in LaTeX with $...$. "
+        "Use clear formatting."
     )
 
 
+# ---------- APP ----------
 st.set_page_config(page_title="Zap", page_icon="⚡")
 st.title("⚡ Zap")
-st.caption("Baatcheet, mausam, news, cricket, math, coding, kuch bhi poocho")
+st.caption("Zap: tez jawab, live mausam, news, cricket, math, images aur kuch bhi")
+
+# User messages on the left, Zap replies on the right
+st.markdown(
+    """
+    <style>
+    div[data-testid="stChatMessage"]:has(div[data-testid="stChatMessageAvatarAssistant"]),
+    div[data-testid="stChatMessage"]:has(div[data-testid="chatAvatarIcon-assistant"]) {
+        flex-direction: row-reverse;
+        text-align: right;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
 client = genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
 
 EXAMPLES = [
     "Ghaziabad ka mausam kaisa hai?",
     "India ka latest cricket score kya hai?",
-    "Duniya ki aaj ki top news batao",
     "Abhi London mein kitne baje hain?",
     "250 USD kitne INR hue?",
     "Solve karo: x^2 - 5x + 6 = 0",
@@ -221,6 +286,10 @@ if "messages" not in st.session_state:
     st.session_state.messages = []
 
 with st.sidebar:
+    st.subheader("🎨 Image mode")
+    image_mode = st.toggle("Image banao (on karo)")
+    style_name = st.selectbox("Style", list(STYLES.keys()), disabled=not image_mode)
+    st.divider()
     st.subheader("Try karo")
     for ex in EXAMPLES:
         st.write("- " + ex)
@@ -228,45 +297,80 @@ with st.sidebar:
         st.session_state.messages = []
         st.rerun()
 
-for m in st.session_state.messages:
+for i, m in enumerate(st.session_state.messages):
     with st.chat_message(m["role"]):
         st.markdown(m["content"])
+        if m.get("image"):
+            st.image(m["image"])
+            st.download_button(
+                "⬇️ Download image",
+                data=m["image"],
+                file_name="zap_image.png",
+                mime="image/png",
+                key=f"dl_{i}",
+            )
 
-prompt = st.chat_input("Message likho...")
+placeholder = "Image ka description likho..." if image_mode else "Message likho..."
+prompt = st.chat_input(placeholder)
+
 if prompt:
-    st.session_state.messages.append({"role": "user", "content": prompt})
-    with st.chat_message("user"):
-        st.markdown(prompt)
+    if image_mode:
+        st.session_state.messages.append({"role": "user", "content": "🎨 " + prompt})
+        with st.chat_message("user"):
+            st.markdown("🎨 " + prompt)
 
-    contents = [
-        types.Content(
-            role="user" if m["role"] == "user" else "model",
-            parts=[types.Part(text=m["content"])],
-        )
-        for m in st.session_state.messages
-    ]
+        with st.chat_message("assistant"):
+            try:
+                with st.spinner("Image ban rahi hai... 10-30 second lagenge"):
+                    better = improve_prompt(client, prompt, STYLES[style_name])
+                    img = generate_image(better)
+                st.image(img)
+                st.caption("Prompt: " + better)
+                st.session_state.messages.append({
+                    "role": "assistant",
+                    "content": "Ye lo aapki image ⚡\n\n*Prompt: " + better + "*",
+                    "image": img,
+                })
+                st.rerun()
+            except Exception as e:
+                msg = f"⚠️ Image nahi ban saki: {e}"
+                st.error(msg)
+                st.session_state.messages.append({"role": "assistant", "content": msg})
+    else:
+        st.session_state.messages.append({"role": "user", "content": prompt})
+        with st.chat_message("user"):
+            st.markdown(prompt)
 
-    with st.chat_message("assistant"):
-        reply = None
-        with st.spinner("Soch raha hu..."):
-            for tools in (TOOLS, None):
-                try:
-                    r = client.models.generate_content(
-                        model=MODEL,
-                        contents=contents,
-                        config=types.GenerateContentConfig(
-                            system_instruction=system_prompt(),
-                            tools=tools,
-                        ),
-                    )
-                    reply = r.text or "Koi jawab nahi mila, dobara try karo."
-                    break
-                except Exception as e:
-                    last_error = e
-        if reply is None:
-            reply = f"⚠️ Error: {last_error}"
-            st.error(reply)
-        else:
-            st.markdown(reply)
+        contents = [
+            types.Content(
+                role="user" if m["role"] == "user" else "model",
+                parts=[types.Part(text=m["content"])],
+            )
+            for m in st.session_state.messages
+        ]
 
-    st.session_state.messages.append({"role": "assistant", "content": reply})
+        with st.chat_message("assistant"):
+            reply = None
+            last_error = None
+            with st.spinner("Soch raha hu..."):
+                for tools in (TOOLS, None):
+                    try:
+                        r = client.models.generate_content(
+                            model=MODEL,
+                            contents=contents,
+                            config=types.GenerateContentConfig(
+                                system_instruction=system_prompt(),
+                                tools=tools,
+                            ),
+                        )
+                        reply = r.text or "Koi jawab nahi mila, dobara try karo."
+                        break
+                    except Exception as e:
+                        last_error = e
+            if reply is None:
+                reply = f"⚠️ Error: {last_error}"
+                st.error(reply)
+            else:
+                st.markdown(reply)
+
+        st.session_state.messages.append({"role": "assistant", "content": reply})
