@@ -34,3 +34,77 @@ def system_prompt():
         "You can talk about anything: casual chat, studies, coding, advice, news, sports, "
         "science, engineering, and more. "
         "Reply in the same language the user uses: Hindi, Hinglish or English. "
+        f"Current date and time: {now}. "
+        "For anything current (news from anywhere in the world, live cricket and sports "
+        "scores, weather, prices, exchange rates, recent events), use Google Search and "
+        "give the latest facts. "
+        "For any math, physics or calculation problem, solve it step by step and use code "
+        "execution to verify the numeric answer. Write math using LaTeX with $...$ for "
+        "inline and $$...$$ for display equations. Give the final answer clearly at the end. "
+        "Use clear formatting, headings, lists and code blocks when helpful."
+    )
+
+
+if "messages" not in st.session_state:
+    st.session_state.messages = []
+
+with st.sidebar:
+    st.subheader("Try karo")
+    for ex in EXAMPLES:
+        st.write("- " + ex)
+    if st.button("🆕 New Chat"):
+        st.session_state.messages = []
+        st.rerun()
+
+for m in st.session_state.messages:
+    with st.chat_message(m["role"]):
+        st.markdown(m["content"])
+
+
+def stream_reply(contents):
+    last_error = None
+    for model in MODELS:
+        for tools in TOOL_SETS:
+            started = False
+            try:
+                for chunk in client.models.generate_content_stream(
+                    model=model,
+                    contents=contents,
+                    config=types.GenerateContentConfig(
+                        system_instruction=system_prompt(),
+                        tools=tools,
+                    ),
+                ):
+                    if chunk.text:
+                        started = True
+                        yield chunk.text
+                return
+            except Exception as e:
+                last_error = e
+                if started:
+                    raise
+    raise last_error
+
+
+prompt = st.chat_input("Message likho...")
+if prompt:
+    st.session_state.messages.append({"role": "user", "content": prompt})
+    with st.chat_message("user"):
+        st.markdown(prompt)
+
+    contents = [
+        types.Content(
+            role="user" if m["role"] == "user" else "model",
+            parts=[types.Part(text=m["content"])],
+        )
+        for m in st.session_state.messages
+    ]
+
+    with st.chat_message("assistant"):
+        try:
+            reply = st.write_stream(stream_reply(contents))
+        except Exception as e:
+            reply = f"⚠️ Error: {e}"
+            st.error(reply)
+
+    st.session_state.messages.append({"role": "assistant", "content": reply})
